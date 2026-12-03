@@ -1,11 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createEnvironmentInjector, EnvironmentInjector } from '@angular/core';
+import {
+  createEnvironmentInjector,
+  EnvironmentInjector,
+  InjectionToken,
+  inject,
+  signal,
+} from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { SIGQL_SUBSCRIPTION_TRANSPORT, SigqlError } from 'sigql';
+import { GraphqlWsConnection } from './connection';
 import { GraphqlWsTransport } from './graphql-ws-transport';
 import { provideGraphqlWs } from './provide-graphql-ws';
 
-const createClientMock = vi.fn((_options: unknown) => ({ subscribe: vi.fn(), dispose: vi.fn() }));
+const createClientMock = vi.fn((_options: unknown) => ({
+  subscribe: vi.fn(),
+  dispose: vi.fn(),
+  on: vi.fn(() => () => undefined),
+}));
 vi.mock('graphql-ws', () => ({
   createClient: (options: unknown) => createClientMock(options),
 }));
@@ -126,8 +137,78 @@ describe('provideGraphqlWs', () => {
 
     const transport = injector.get(SIGQL_SUBSCRIPTION_TRANSPORT);
 
-    expect(createClientMock).toHaveBeenCalledWith({ url: 'ws://localhost:4000/graphql' });
+    expect(createClientMock).toHaveBeenCalledWith({
+      url: 'ws://localhost:4000/graphql',
+      retryAttempts: 0,
+    });
     expect(transport).toBeInstanceOf(GraphqlWsTransport);
+  });
+
+  it('passes client options through but keeps the error policy for itself', () => {
+    createClientMock.mockClear();
+    const connectionParams = { token: 't' };
+    const injector = createEnvironmentInjector(
+      provideGraphqlWs({
+        url: 'ws://localhost:4000/graphql',
+        connectionParams,
+        onUnauthorized: 'wait',
+        retry: false,
+      }),
+      TestBed.inject(EnvironmentInjector),
+    );
+    injector.get(SIGQL_SUBSCRIPTION_TRANSPORT);
+    expect(createClientMock).toHaveBeenCalledWith({
+      url: 'ws://localhost:4000/graphql',
+      connectionParams,
+      retryAttempts: 0,
+    });
+  });
+
+  it('retries when the retryOn signal changes', () => {
+    const token = signal('a');
+    const injector = createEnvironmentInjector(
+      provideGraphqlWs({ url: 'ws://localhost:4000/graphql', retryOn: () => token }),
+      TestBed.inject(EnvironmentInjector),
+    );
+    const connection = injector.get(GraphqlWsConnection);
+    const retry = vi.spyOn(connection, 'retry');
+
+    TestBed.tick();
+    expect(retry).not.toHaveBeenCalled();
+
+    token.set('b');
+    TestBed.tick();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the auth probe in an injection context', async () => {
+    const PROBE_RESULT = new InjectionToken<'ok'>('PROBE_RESULT');
+    let injected: unknown;
+    const injector = createEnvironmentInjector(
+      [
+        { provide: PROBE_RESULT, useValue: 'ok' },
+        provideGraphqlWs({
+          url: 'ws://localhost:4000/graphql',
+          authProbe: async () => (injected = inject(PROBE_RESULT)),
+        }),
+      ],
+      TestBed.inject(EnvironmentInjector),
+    );
+    const connection = injector.get(GraphqlWsConnection);
+    const listeners = (connection.client.on as ReturnType<typeof vi.fn>).mock.calls;
+    const emit = (event: string, ...args: unknown[]) =>
+      listeners.filter(([e]) => e === event).forEach(([, l]) => l(...args));
+
+    connection.start({ resume: () => undefined, fail: () => undefined });
+    emit('connecting');
+    emit('closed', { code: 1006, reason: '' });
+    connection.handleError(new SigqlError([], { code: 1006, reason: '' } as unknown as Error), {
+      resume: () => undefined,
+      fail: () => undefined,
+    });
+    await new Promise((r) => setTimeout(r));
+    expect(injected).toBe('ok');
+    connection.dispose();
   });
 
   it('disposes the graphql-ws client when the injector is destroyed', () => {

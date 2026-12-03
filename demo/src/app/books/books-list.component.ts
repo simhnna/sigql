@@ -9,6 +9,7 @@ import {
   subscriptionResource,
   SigqlService,
 } from 'sigql';
+import { GraphqlWsConnection } from 'sigql/graphql-ws';
 
 interface Book {
   id: string;
@@ -63,6 +64,21 @@ const ADD_BOOK_MUTATION = /* GraphQL */ `
   imports: [RouterLink, ReactiveFormsModule],
   template: `
     <h1>Books</h1>
+
+    @switch (connection.status()) {
+      @case ('retrying') {
+        <p class="live">
+          Live updates interrupted, retrying…
+          <button type="button" (click)="connection.retry()">Retry now</button>
+        </p>
+      }
+      @case ('unauthorized') {
+        <p class="error">Live updates paused: not authenticated.</p>
+      }
+      @case ('failed') {
+        <p class="error">Live updates unavailable.</p>
+      }
+    }
 
     @if (bookAddedResource.value(); as added) {
       <p class="live">📡 New book added live: {{ added.bookAdded.title }}</p>
@@ -188,6 +204,7 @@ const ADD_BOOK_MUTATION = /* GraphQL */ `
 })
 export class BooksListComponent {
   private sigql = inject(SigqlService);
+  protected connection = inject(GraphqlWsConnection);
 
   protected booksResource = queryResource({
     query: BOOKS_QUERY,
