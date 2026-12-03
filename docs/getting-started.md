@@ -54,7 +54,7 @@ export const appConfig: ApplicationConfig = {
 };
 ```
 
-`provideGraphqlWs` accepts the same options as `graphql-ws`'s `createClient` (minus `url`, which is required directly). If you use a different subscription protocol, implement `SubscriptionTransport` yourself and provide it via `SIGQL_SUBSCRIPTION_TRANSPORT` — see [Subscriptions](guides/subscriptions.md).
+`provideGraphqlWs` accepts the same options as `graphql-ws`'s `createClient` (except its retry options; sigql handles reconnecting, with a configurable error policy, see [Error handling and reconnects](guides/subscriptions.md#error-handling-and-reconnects)). If you use a different subscription protocol, implement `SubscriptionTransport` yourself and provide it via `SIGQL_SUBSCRIPTION_TRANSPORT` — see [Subscriptions](guides/subscriptions.md).
 
 ## Try it against the bundled demo
 
